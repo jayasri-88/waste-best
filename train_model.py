@@ -1,14 +1,15 @@
+# train_model.py
 import tensorflow as tf
 from tensorflow.keras.preprocessing.image import ImageDataGenerator
-from tensorflow.keras.models import Sequential
-from tensorflow.keras.layers import Dense, Dropout, GlobalAveragePooling2D
-from tensorflow.keras.applications import MobileNetV2
-from tensorflow.keras.callbacks import EarlyStopping, ReduceLROnPlateau
+from tensorflow.keras import layers, models
 import os
-base_dir = r"waste_data"
-img_size = (224, 224) 
+
+# Dataset path
+base_dir = r"D:\web\Bharat\wasteReuseApplication\waste_data"
+img_size = (224, 224)
 batch_size = 32
-num_classes = 4 
+
+# Data generators
 train_datagen = ImageDataGenerator(
     rescale=1./255,
     rotation_range=20,
@@ -16,10 +17,11 @@ train_datagen = ImageDataGenerator(
     height_shift_range=0.2,
     shear_range=0.2,
     zoom_range=0.2,
-    horizontal_flip=True,
-    brightness_range=[0.7,1.3]
+    horizontal_flip=True
 )
 val_datagen = ImageDataGenerator(rescale=1./255)
+test_datagen = ImageDataGenerator(rescale=1./255)
+
 train_generator = train_datagen.flow_from_directory(
     os.path.join(base_dir, "train"),
     target_size=img_size,
@@ -32,46 +34,6 @@ val_generator = val_datagen.flow_from_directory(
     batch_size=batch_size,
     class_mode="categorical"
 )
-base_model = MobileNetV2(weights='imagenet', include_top=False, input_shape=(224,224,3))
-base_model.trainable = False  
-model = Sequential([
-    base_model,
-    GlobalAveragePooling2D(),
-    Dense(128, activation='relu'),
-    Dropout(0.5),
-    Dense(num_classes, activation='softmax')
-])
-model.compile(optimizer='adam', loss='categorical_crossentropy', metrics=['accuracy'])
-early_stop = EarlyStopping(monitor='val_loss', patience=5, restore_best_weights=True)
-reduce_lr = ReduceLROnPlateau(monitor='val_loss', factor=0.5, patience=3)
-history = model.fit(
-    train_generator,
-    validation_data=val_generator,
-    epochs=15,
-    callbacks=[early_stop, reduce_lr]
-)
-base_model.trainable = True
-for layer in base_model.layers[:-50]: 
-    layer.trainable = False
-
-model.compile(
-    optimizer=tf.keras.optimizers.Adam(1e-5),
-    loss='categorical_crossentropy',
-    metrics=['accuracy']
-)
-history_fine = model.fit(
-    train_generator,
-    validation_data=val_generator,
-    epochs=10,
-    callbacks=[early_stop, reduce_lr]
-)
-
-# Save model
-model.save("waste_classifier.h5")
-print("✅ Model training complete & saved as waste_classifier.h5")
-
-# Evaluate on test set
-test_datagen = ImageDataGenerator(rescale=1./255)
 test_generator = test_datagen.flow_from_directory(
     os.path.join(base_dir, "test"),
     target_size=img_size,
@@ -79,5 +41,37 @@ test_generator = test_datagen.flow_from_directory(
     class_mode="categorical"
 )
 
+# ✅ Transfer Learning with MobileNetV2
+base_model = tf.keras.applications.MobileNetV2(
+    input_shape=(224, 224, 3),
+    include_top=False,
+    weights="imagenet"
+)
+base_model.trainable = False  # freeze weights
+
+# Build model with Functional API (NOT Sequential)
+inputs = tf.keras.Input(shape=(224, 224, 3))
+x = base_model(inputs, training=False)
+x = layers.GlobalAveragePooling2D()(x)
+x = layers.Dropout(0.5)(x)
+outputs = layers.Dense(train_generator.num_classes, activation="softmax")(x)
+model = models.Model(inputs, outputs)
+
+# Compile
+model.compile(optimizer="adam",
+              loss="categorical_crossentropy",
+              metrics=["accuracy"])
+
+# Train
+history = model.fit(
+    train_generator,
+    validation_data=val_generator,
+    epochs=10
+)
+
+# Save in Keras 3 format
+model.save("waste_classifier.keras", save_format="keras")
+
+# Evaluate
 loss, acc = model.evaluate(test_generator)
 print(f"📊 Test Accuracy: {acc*100:.2f}%")
